@@ -4,8 +4,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	"github.com/atotto/clipboard"
@@ -28,6 +30,7 @@ var (
 /* Command Flags */
 var cFlag bool
 var dFlag bool
+var oFlag bool
 
 /*
 Initializes and parses the different command
@@ -36,6 +39,7 @@ flags that can be passed to the program.
 func initializeCommandFlags() {
 	flag.BoolVar(&cFlag, "c", false, "Copy")
 	flag.BoolVar(&dFlag, "d", false, "Delete")
+	flag.BoolVar(&oFlag, "o", false, "Open pull request")
 	flag.Parse()
 }
 
@@ -183,8 +187,9 @@ that follows the user's selection from the
 available branches and the given options.
 */
 func (m model) View() string {
+	/* The selected action runs in main() once the program has exited */
 	if m.choice != "" {
-		executeGitCommand(m.choice)
+		return ""
 	}
 
 	if m.quitting {
@@ -211,16 +216,23 @@ func executeGitCommand(selectedBranch string) {
 		return
 	}
 
+	/* Open Pull Request */
+	if oFlag {
+		openPullRequest(selectedBranch)
+		return
+	}
+
 	/* Checkout (Default) */
 	checkoutBranch(selectedBranch)
 }
 
 /* Checkout Git Branch */
 func checkoutBranch(selectedBranch string) {
-	_, err := exec.Command("git", "checkout", selectedBranch).CombinedOutput()
+	output, err := exec.Command("git", "checkout", selectedBranch).CombinedOutput()
 
 	if err != nil {
-		quitTextStyle.Render("There was an unexpected error while checking out this branch.")
+		fmt.Println("There was an unexpected error while checking out this branch.")
+		fmt.Print(string(output))
 		return
 	}
 }
@@ -232,11 +244,84 @@ func copyBranch(selectedBranch string) {
 
 /* Delete Git Branch */
 func deleteBranch(selectedBranch string) {
-	_, err := exec.Command("git", "branch", "-D", selectedBranch).CombinedOutput()
+	output, err := exec.Command("git", "branch", "-D", selectedBranch).CombinedOutput()
 
 	if err != nil {
-		quitTextStyle.Render("There was an unexpected error while deleting out this branch.")
+		fmt.Println("There was an unexpected error while deleting this branch.")
+		fmt.Print(string(output))
 		return
+	}
+}
+
+/*
+Reads the URL of the `origin` remote and turns it
+into the repository's web address, whether the
+remote uses SSH or HTTPS.
+*/
+func getRepoWebURL() (string, error) {
+	output, err := exec.Command("git", "remote", "get-url", "origin").Output()
+
+	if err != nil {
+		return "", fmt.Errorf("this repository has no \"origin\" remote")
+	}
+
+	remote := strings.TrimSpace(string(output))
+	remote = strings.TrimSuffix(remote, "/")
+	remote = strings.TrimSuffix(remote, ".git")
+
+	switch {
+	/* git@github.com:owner/repo */
+	case strings.HasPrefix(remote, "git@"):
+		hostAndPath := strings.TrimPrefix(remote, "git@")
+		return "https://" + strings.Replace(hostAndPath, ":", "/", 1), nil
+
+	/* ssh://git@github.com/owner/repo or https://github.com/owner/repo */
+	case strings.HasPrefix(remote, "ssh://"), strings.HasPrefix(remote, "https://"), strings.HasPrefix(remote, "http://"):
+		parsed, err := url.Parse(remote)
+		if err != nil {
+			return "", fmt.Errorf("could not read the origin remote URL: %s", remote)
+		}
+		return "https://" + parsed.Hostname() + parsed.Path, nil
+	}
+
+	return "", fmt.Errorf("unrecognized origin remote URL: %s", remote)
+}
+
+/* Opens a URL in the default browser */
+func openInBrowser(target string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", target).Start()
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
+	default:
+		return exec.Command("xdg-open", target).Start()
+	}
+}
+
+/* Open Pull Request for Git Branch */
+func openPullRequest(selectedBranch string) {
+	repoURL, err := getRepoWebURL()
+	if err != nil {
+		fmt.Println("Could not open a pull request: " + err.Error())
+		return
+	}
+
+	if err := exec.Command("git", "ls-remote", "--exit-code", "--heads", "origin", selectedBranch).Run(); err != nil {
+		fmt.Printf("Branch %q isn't on origin yet. Push it first:\n  git push -u origin %s\n", selectedBranch, selectedBranch)
+		return
+	}
+
+	segments := strings.Split(selectedBranch, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	pullRequestURL := repoURL + "/pull/new/" + strings.Join(segments, "/")
+
+	fmt.Println("Opening " + pullRequestURL)
+
+	if err := openInBrowser(pullRequestURL); err != nil {
+		fmt.Println("Could not open your browser. Open the link above to create the pull request.")
 	}
 }
 
@@ -250,8 +335,13 @@ func main() {
 		list: selectionList,
 	}
 
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	finalModel, err := tea.NewProgram(m).Run()
+	if err != nil {
 		fmt.Println("fatal")
 		os.Exit(1)
+	}
+
+	if final, ok := finalModel.(model); ok && final.choice != "" {
+		executeGitCommand(final.choice)
 	}
 }
