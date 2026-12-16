@@ -15,6 +15,7 @@ rbranch is a command-line tool, built with Go and Bubble Tea, for the Git branch
 - **Checkout Branches**: Switch to another branch without typing its full name.
 - **Delete Branches**: Safely clean up unused local branches.
 - **Copy Branch Names**: Copy an entire branch name to your clipboard instantly.
+- **Open Pull Requests**: Open GitHub's new pull request page for any pushed branch.
 
 ## Getting Started
 
@@ -71,6 +72,14 @@ rbranch -d
 ```
 
 Prompts you to select a branch from the available options and deletes it.
+
+### Open a Pull Request
+
+```bash
+rbranch -o
+```
+
+Prompts you to select a branch, then opens GitHub's new pull request page for it (`https://github.com/<owner>/<repo>/pull/new/<branch>`) in your browser, using the repository's `origin` remote. The branch must already be pushed to `origin`.
 
 ## Contributing
 
